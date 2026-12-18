@@ -29,31 +29,25 @@
   // because it says the port is IN the code path, not merely in the file.
   //
   // NOTHING IS LAUNCHED HERE. H4.go() is a separate call.
-  //
-  // FRÉE LOAD (blackpool): H4.load(path) accepts the payload path from
-  // sessionStorage.getItem("payload_path") and fetches it directly with NO
-  // content allowlist -- any payload file (rel32-jump HEN, raw x86-64
-  // payload like nexHEN-ps4.bin, ELF, ...) is accepted as long as the fetch
-  // returned bytes. The measured 1404 profile allowlist above is still
-  // enforced when H4.load("hen") / H4.load("goldhen") is called (but that
-  // is not the path the blackpool stage takes).
   // ===================================================================
   var H = { bin: null, map: null, fd: -1, size: 0x200000, done: 0,
-            ready: false, started: false, entry: 0, chunks: 0, kind: "hen",
-            free: false };
+            ready: false, started: false, entry: 0, chunks: 0, kind: "hen" };
   window.H4 = H;
 
+  // Two payloads, one loader: H4.load('hen') uses patches/hen_1404_v2.bin
+  // (same blob as bin/hen_1404.bin, sha 15bcd0bb..), H4.load('goldhen')
+  // uses bin/goldhen_b19.bin (sha 7d5985ae..). Each has its own allowlist.
   var CH = 0x10000;
   var PROFILES = {
     hen: {
-      url: "bin/hen_1404.bin",
+      url: "patches/hen_1404_v2.bin",
       bytes: 574464,
       entry: 0x5990,
       chunks: 9,
       sha: "15bcd0bb546e2164e2640bcded2fa8835d4f769b5043288c9636bc7ec37210fe",
     },
     goldhen: {
-      url: "bin/goldhen_1404.bin",
+      url: "bin/goldhen_b19.bin",
       bytes: 324984,
       entry: 0x16ab,
       chunks: 5,
@@ -86,48 +80,26 @@
   function A(s){ var a = []; for (var i = 0; i < s.length; i++)
                    a.push(s.charCodeAt(i) & 0xff); return a; }
 
-  H.load = function (kindOrPath) {
-    // Free loading (#1404 blackpool): accept either the legacy kind alias
-    // ("hen" / "goldhen") or the path coming from sessionStorage
-    // ("payload_path"). A path is fetched directly and loaded AS-IS: no
-    // content allowlist is applied (any payload -- rel32-jump HEN, raw
-    // x86-64 payload like nexHEN-ps4.bin, ELF, ... -- is accepted). The
-    // strict, measured 1404 profile allowlist is only kept for the legacy
-    // kind alias calls.
-    var aliasKind = null;
-    if (kindOrPath === "goldhen" || kindOrPath === "hen") aliasKind = kindOrPath;
-    var url = null, prof = null, kind = "hen";
-    if (aliasKind) {
-      prof = PROFILES[aliasKind];
-      url = prof.url;
-      kind = aliasKind;
-    } else {
-      // Anything that is not the legacy kind alias is a payload path (from
-      // sessionStorage.getItem("payload_path")): free load, no allowlist.
-      url = String(kindOrPath == null ? "" : kindOrPath);
-    }
+  H.load = function (kind) {
+    kind = (kind === "goldhen") ? "goldhen" : "hen";
+    var prof = PROFILES[kind];
     H.kind = kind;
-    H.path = url;
-    H.free = !aliasKind;
     var x = new XMLHttpRequest();
-    x.open("GET", url, false);
+    x.open("GET", prof.url, false);
     x.overrideMimeType("text/plain; charset=x-user-defined");
     x.send(null);
-    var t = x.responseText || "", n = t.length;
+    var t = x.responseText, n = t.length;
     var b = new Uint8Array(n);
     for (var i = 0; i < n; i++) b[i] = t.charCodeAt(i) & 0xff;
     H.bin = b;
-    var rel = (n >= 5)
-      ? ((b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24)) | 0)
-      : 0;
+    var rel = (b[1] | (b[2] << 8) | (b[3] << 16) | (b[4] << 24)) | 0;
     H.entry = (5 + rel) >>> 0;
     H.chunks = Math.ceil(n / CH);
-    H.size = (H.chunks * CH) > 0x200000 ? (H.chunks * CH) : 0x200000;
     var sum = 0; for (var j = 0; j < n; j++) sum = (sum + b[j]) >>> 0;
-    var head = ""; for (var k = 0; k < 6 && k < n; k++) head += hx2(b[k]);
+    var head = ""; for (var k = 0; k < 6; k++) head += hx2(b[k]);
 
     var g;
-    if (aliasKind === "goldhen") {
+    if (kind === "goldhen") {
       g = {
         bytes:       (n === prof.bytes),
         head_e9:     (b[0] === 0xe9),
@@ -140,7 +112,7 @@
         alreadyTag:  (findB(b, A("GoldHEN is already loaded!")) === 0x4f373),
         noHen:       (findB(b, A("[HEN]")) < 0)
       };
-    } else if (aliasKind === "hen") {
+    } else {
       g = {
         bytes:      (n === prof.bytes),
         head_e9:    (b[0] === 0xe9),
@@ -160,33 +132,22 @@
         noSuppress: (findB(b, [0x40,0x0f,0x95,0xc5,0x66,0x41,0x81,0xfc,
                                0x7c,0x05,0x0f,0x95,0xc0,0x21,0xc5]) < 0)
       };
-    } else {
-      // FRÉE LOAD: any payload file named by payload_path is loaded as-is.
-      // No content allowlist is enforced: every file (rel32-jump HEN, raw
-      // x86-64 payload such as nexHEN-ps4.bin, ELF, ...) is accepted as long
-      // as the fetch actually returned bytes. The gates are reported for
-      // diagnosis only.
-      g = {
-        bytes:   (n > 0),
-        chunks:  (H.chunks > 0)
-      };
     }
     var fails = [];
     for (var kk in g) if (!g[kk]) fails.push(kk);
     H.gates = g; H.gatesPassed = (fails.length === 0);
-    H.sum = sum; H.sha = prof ? prof.sha : null;
-    L("LOAD", "kind=" + kind + " url=" + url + " status=" + x.status
+    H.sum = sum;
+    L("LOAD", "kind=" + kind + " url=" + prof.url + " status=" + x.status
       + " len " + n + " head " + head + " entry 0x" + H.entry.toString(16)
       + " chunks " + H.chunks + " sum 0x" + sum.toString(16)
-      + " free=" + H.free
       + " gates " + (Object.keys(g).length - fails.length) + "/"
       + Object.keys(g).length
       + (fails.length ? ("  FAILED: " + fails.join(",")) : "  ALL PASS"));
-    return JSON.stringify({ step: "load", kind: kind, url: url,
+    return JSON.stringify({ step: "load", kind: kind, url: prof.url,
       status: x.status, bytes: n, head: head,
       entry: "0x" + H.entry.toString(16), chunks: H.chunks,
-      sum: "0x" + sum.toString(16), gates: g, failed: fails, free: H.free,
-      passed: H.gatesPassed, sha_expected: H.sha });
+      sum: "0x" + sum.toString(16), gates: g, failed: fails,
+      passed: H.gatesPassed, sha_expected: prof.sha });
   };
 
   // NOTE: the METHOD is mapit(); H.map stays the ADDRESS.
@@ -311,14 +272,31 @@
     if (pb !== 0x55 && pb !== 0xf3)
       return "pthread_create prologue 0x" + hx2(pb) + " -- refusing";
     var hbuf = alloc(64); hbuf.u8.fill(0);
+    var launchStatusKey = "b33-goldhen-launch-status";
+    var launchAt = Date.now();
+    try {
+      localStorage.setItem(launchStatusKey, JSON.stringify({
+        state: "launching", time: launchAt, payload: H.kind
+      }));
+    } catch (e) { }
     var rc = callAddr(pthr, hbuf.addr, new int64(0, 0),
                       H.map, new int64(0, 0)).i32 | 0;
     var handle = new int64(hbuf.dv.getUint32(0, true),
                            hbuf.dv.getUint32(4, true));
     H.started = (rc === 0);
+    try {
+      if (H.started) {
+        localStorage.setItem(launchStatusKey, JSON.stringify({
+          state: "started", time: Date.now(), payload: H.kind
+        }));
+      } else {
+        localStorage.removeItem(launchStatusKey);
+      }
+    } catch (e) { }
     L("GO", "pthread_create @" + pthr + " prologue 0x" + hx2(pb)
       + " rc " + rc + " handle " + handle + " entry 0x"
-      + H.entry.toString(16) + " STARTED=" + H.started);
+      + H.entry.toString(16) + " STARTED=" + H.started
+      + " recovery-marker=" + (H.started ? "saved" : "cleared"));
     return JSON.stringify({ step: "go", rc: rc, handle: String(handle),
       pthread: String(pthr), entry: "0x" + H.entry.toString(16),
       started: H.started, errno: rc ? E() : 0 });
