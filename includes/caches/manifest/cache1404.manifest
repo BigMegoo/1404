@@ -94,6 +94,6 @@ CACHE:
 ../../../src/slopkit-blackpool/js/mem.js
 ../../../src/slopkit-blackpool/js/ps4_offsets.js
 ../../../src/slopkit-blackpool/js/rpc_worker.js
-
+../../../src/slopkit-blackpool/js/fw14_patch_kexec_1404.js
 NETWORK:
 *
